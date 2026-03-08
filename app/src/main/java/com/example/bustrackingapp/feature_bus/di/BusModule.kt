@@ -19,7 +19,7 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-object BusStopModule {
+object BusModule {
 
     @Provides
     @Singleton

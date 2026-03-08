@@ -33,9 +33,9 @@ class UserPrefsRepositoryImpl @Inject constructor(
     }
 
     override val getToken : Flow<String> = dataStore.data
-        .catch {
-            if(this is Exception){
-                logger.info("${this.message}", "getToken")
+        .catch { e ->
+            if (e is Exception) {
+                logger.info("${e.message}", "getToken")
                 emit(emptyPreferences())
             }
         }.map { preference ->
@@ -52,9 +52,9 @@ class UserPrefsRepositoryImpl @Inject constructor(
     }
 
     override val getUserType : Flow<String> = dataStore.data
-        .catch {
-            if(this is Exception){
-                logger.info("${this.message}", "getUserType")
+        .catch { e ->
+            if (e is Exception) {
+                logger.info("${e.message}", "getUserType")
                 emit(emptyPreferences())
             }
         }.map { preference ->

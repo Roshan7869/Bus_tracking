@@ -11,6 +11,7 @@ import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.Priority
 import javax.inject.Inject
 
 class LocationRepositoryImpl @Inject constructor(
@@ -72,11 +73,11 @@ class LocationRepositoryImpl @Inject constructor(
             ) {
                 throw Exception("Fine location permission not granted!")
             } else {
-                val locationRequest = LocationRequest.create().apply {
-                    priority = LocationRequest.PRIORITY_HIGH_ACCURACY
-                    interval = 1000 // Update interval in milliseconds
-                    fastestInterval = updateInterval // Fastest update interval in milliseconds, emit updated location
-                }
+                val locationRequest = LocationRequest.Builder(
+                    Priority.PRIORITY_HIGH_ACCURACY,
+                    1000L // Update interval in milliseconds
+                ).setMinUpdateIntervalMillis(updateInterval).build()
+
                 val locationCallback = object : LocationCallback() {
                     override fun onLocationResult(locationResult: LocationResult) {
                         val lastLocation = locationResult.lastLocation

@@ -1,0 +1,8 @@
+{
+    "busRoute-getAllBusRoutes": {
+        "message": "hyphen"
+    },
+    "busRoute/getAllBusRoutes": {
+        "message": "slash"
+    }
+}

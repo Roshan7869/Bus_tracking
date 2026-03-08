@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "293621514026",
+    "project_id": "cebo-bus-tracking",
+    "storage_bucket": "cebo-bus-tracking.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:293621514026:android:4f7b27e968ce3772ffe853",
+        "android_client_info": {
+          "package_name": "com.example.bustrackingapp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "293621514026-u3vor6flmjgde8g80fnht9pgqj5rbgsb.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCNtKlU0cchqpjRRfKSd7jqTj7xYWDKGZ4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "293621514026-u3vor6flmjgde8g80fnht9pgqj5rbgsb.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

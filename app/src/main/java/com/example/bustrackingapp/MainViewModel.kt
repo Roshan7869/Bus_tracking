@@ -4,31 +4,47 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.bustrackingapp.core.domain.repository.UserPrefsRepository
 import com.example.bustrackingapp.core.presentation.navigation.ScreenRoutes
+import com.example.bustrackingapp.core.util.Constants
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    userPrefsRepository: UserPrefsRepository,
+    private val userPrefsRepository: UserPrefsRepository,
 ) : ViewModel() {
 
-    private val tokenFlow = userPrefsRepository.getToken
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+    private val _startupRoute = MutableStateFlow(ScreenRoutes.SplashScreen.route)
+    val startupRoute: StateFlow<String> = _startupRoute.asStateFlow()
 
-    private val userTypeFlow = userPrefsRepository.getUserType
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+    private val _userType = MutableStateFlow(Constants.UserType.passenger)
+    val userType: StateFlow<String> = _userType.asStateFlow()
 
-    val startupRoute: StateFlow<String> = combine(tokenFlow, userTypeFlow) { token, _ ->
-        if (token.isBlank()) {
-            ScreenRoutes.AuthScreen.route
-        } else {
-            ScreenRoutes.DashboardScreen.route
+    init {
+        resolveStartupRoute()
+    }
+
+    private fun resolveStartupRoute() {
+        viewModelScope.launch {
+            // Read token and userType once from DataStore (first emission)
+            userPrefsRepository.getToken.collect { token ->
+                _startupRoute.value = if (token.isNotBlank()) {
+                    ScreenRoutes.DashboardScreen.route
+                } else {
+                    ScreenRoutes.AuthScreen.route
+                }
+                // Stop collecting after first value — we only need the startup state
+                return@collect
+            }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScreenRoutes.SplashScreen.route)
-
-    val userType: StateFlow<String> = userTypeFlow
+        viewModelScope.launch {
+            userPrefsRepository.getUserType.collect { savedType ->
+                _userType.value = savedType.ifBlank { Constants.UserType.passenger }
+                return@collect
+            }
+        }
+    }
 }

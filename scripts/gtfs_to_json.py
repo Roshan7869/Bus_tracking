@@ -5,7 +5,12 @@ from typing import Dict, List, Any
 
 
 def convert_gtfs_to_json(base_dir: str, cities: List[str], output_file: str):
-    db: Dict[str, Any] = {"routes": [], "stops": [], "trips": []}
+    # Flat arrays required by json-server
+    db: Dict[str, Any] = {
+        "getAllBusRoutes": [],
+        "getAllBusStops": [],
+        "getAllBuses": [],
+    }
 
     for city in cities:
         city_dir = os.path.join(base_dir, city)
@@ -16,7 +21,7 @@ def convert_gtfs_to_json(base_dir: str, cities: List[str], output_file: str):
             with open(routes_path, "r", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
-                    db["routes"].append(
+                    db["getAllBusRoutes"].append(
                         {
                             "id": f"{city}_{row.get('route_id')}",
                             "city": city,
@@ -32,7 +37,7 @@ def convert_gtfs_to_json(base_dir: str, cities: List[str], output_file: str):
             with open(stops_path, "r", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
-                    db["stops"].append(
+                    db["getAllBusStops"].append(
                         {
                             "id": f"{city}_{row.get('stop_id')}",
                             "city": city,
@@ -42,7 +47,7 @@ def convert_gtfs_to_json(base_dir: str, cities: List[str], output_file: str):
                         }
                     )
 
-        # 3. Parse Trips (limit to 1000 per city for MVP performance)
+        # 3. Parse Trips -> Convert to Buses for visualization
         trips_path = os.path.join(city_dir, "trips.txt")
         if os.path.exists(trips_path):
             with open(trips_path, "r", encoding="utf-8") as f:
@@ -51,24 +56,27 @@ def convert_gtfs_to_json(base_dir: str, cities: List[str], output_file: str):
                 for row in reader:
                     if count >= 1000:
                         break
-                    db["trips"].append(
+                    db["getAllBuses"].append(
                         {
                             "id": f"{city}_{row.get('trip_id')}",
                             "route_id": f"{city}_{row.get('route_id')}",
                             "headsign": row.get("trip_headsign", ""),
                             "city": city,
+                            # Provide dummy GPS coords for testing nearby logic
+                            "lat": 17.3850 + (count * 0.001),
+                            "lon": 78.4867 + (count * 0.001),
                         }
                     )
                     count += 1
 
-    # Write the compiled db.json for json-server or similar mock APIs
+    # Write the compiled db.json for json-server
     with open(output_file, "w", encoding="utf-8") as out:
         json.dump(db, out, ensure_ascii=False, indent=2)
 
-    print(f"Data pipeline complete. Created {output_file} with:")
-    print(f"   - {len(db['routes'])} routes")
-    print(f"   - {len(db['stops'])} stops")
-    print(f"   - {len(db['trips'])} trips")
+    print(f"Data pipeline complete. Created {output_file} with plain arrays:")
+    print(f"   - {len(db['getAllBusRoutes'])} routes")
+    print(f"   - {len(db['getAllBusStops'])} stops")
+    print(f"   - {len(db['getAllBuses'])} buses")
 
 
 if __name__ == "__main__":

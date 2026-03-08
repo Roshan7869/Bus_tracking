@@ -1,0 +1,12 @@
+{
+  "/busRoute/getAllBusRoutes": "/getAllBusRoutes",
+  "/busRoute/getBusRoute*": "/getAllBusRoutes",
+  "/busStop/getAllBusStops": "/getAllBusStops",
+  "/busStop/getNearbyBusStops*": "/getAllBusStops",
+  "/busStop/getBusStop*": "/getAllBusStops",
+  "/bus/getAllBuses": "/getAllBuses",
+  "/bus/getNearbyBuses*": "/getAllBuses",
+  "/bus/getBusesForRoute*": "/getAllBuses",
+  "/bus/getBusesForStop*": "/getAllBuses",
+  "/bus/getBusByVehicleNo*": "/getAllBuses"
+}

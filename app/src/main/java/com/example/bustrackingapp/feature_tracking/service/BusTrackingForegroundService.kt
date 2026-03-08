@@ -17,6 +17,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import com.example.bustrackingapp.MainActivity
 import com.example.bustrackingapp.R
+import com.example.bustrackingapp.feature_tracking.data.repository.FirebaseTrackingRepository
 import com.example.bustrackingapp.feature_tracking.data.repository.TrackingRepository
 import com.example.bustrackingapp.feature_tracking.domain.model.ConfidenceLevel
 import com.example.bustrackingapp.feature_tracking.domain.model.TrackingPacket
@@ -33,6 +34,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -42,6 +46,7 @@ class BusTrackingForegroundService : Service() {
 
     @Inject lateinit var fusedLocationProviderClient: FusedLocationProviderClient
     @Inject lateinit var trackingRepository: TrackingRepository
+    @Inject lateinit var firebaseTrackingRepository: FirebaseTrackingRepository
     @Inject lateinit var trackingDeviceStateReader: TrackingDeviceStateReader
     @Inject lateinit var locationQualityEvaluator: LocationQualityEvaluator
 
@@ -49,14 +54,13 @@ class BusTrackingForegroundService : Service() {
     private var heartbeatJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private var busId: String = ""
-    private var driverId: String = ""
+    private val _state = MutableStateFlow<TrackingState>(TrackingState.Idle)
+    val state = _state.asStateFlow()
+
     private var lastLocation: Location? = null
     private var lastLocationTimestamp: Long = 0L
-    private var lowBatteryAlertSent = false
     private var currentHeartbeatInterval = HEARTBEAT_INTERVAL_MS
     private var stationaryStartTime: Long? = null
-    private var autoStopWarningShown = false
 
     private val runtimePrefs by lazy {
         getSharedPreferences(TrackingBootReceiver.PREF_NAME, Context.MODE_PRIVATE)
@@ -74,19 +78,26 @@ class BusTrackingForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> stopTracking()
             ACTION_START -> {
-                busId = intent.getStringExtra(EXTRA_BUS_ID).orEmpty()
-                driverId = intent.getStringExtra(EXTRA_DRIVER_ID).orEmpty()
+                val busId = intent.getStringExtra(EXTRA_BUS_ID).orEmpty()
+                val driverId = intent.getStringExtra(EXTRA_DRIVER_ID).orEmpty()
+                
                 if (busId.isBlank() || driverId.isBlank()) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForeground(NOTIFICATION_ID, createNotification())
-                acquireWakeLockIfNeeded()
-                startLocationUpdates()
-                startHeartbeat()
+                
+                startTracking(busId, driverId)
             }
         }
         return START_STICKY
+    }
+
+    private fun startTracking(busId: String, driverId: String) {
+        _state.value = TrackingState.Tracking(busId, driverId)
+        startForeground(NOTIFICATION_ID, createNotification())
+        acquireWakeLockIfNeeded()
+        startLocationUpdates()
+        startHeartbeat()
     }
 
     override fun onDestroy() {
@@ -112,6 +123,9 @@ class BusTrackingForegroundService : Service() {
 
         heartbeatJob = serviceScope.launch {
             while (isActive) {
+                val currentState = _state.value
+                if (currentState !is TrackingState.Tracking) break
+
                 acquireWakeLockIfNeeded()
                 val now = System.currentTimeMillis()
                 val networkType = trackingDeviceStateReader.getNetworkType()
@@ -119,73 +133,91 @@ class BusTrackingForegroundService : Service() {
 
                 var sentSuccessfully = false
                 lastLocation?.let { location ->
-                    val packet = createPacket(location, batteryPercentage, networkType)
+                    val packet = createPacket(location, batteryPercentage, networkType, currentState)
+
+                    // Transmit to both REST API and Firebase
                     sentSuccessfully = trackingRepository.transmit(packet)
-                    emitOperationalAlerts(packet)
-                    
-                    if (location.speed < 1.0f) {
-                        if (stationaryStartTime == null) {
-                            stationaryStartTime = now
-                            autoStopWarningShown = false
-                        }
-                        val stationaryMs = now - stationaryStartTime!!
-                        // Throttle heartbeat after 5 min stationary
-                        if (stationaryMs > 5 * 60 * 1000L) {
-                            currentHeartbeatInterval = STATIONARY_HEARTBEAT_INTERVAL_MS
-                        }
-                        // Warn driver 5 min before auto-stop
-                        if (stationaryMs > AUTO_STOP_THRESHOLD_MS - 5 * 60 * 1000L && !autoStopWarningShown) {
-                            autoStopWarningShown = true
-                            updateNotification("Bus idle — auto-stopping in 5 minutes")
-                        }
-                        // Auto-stop after 30 min stationary
-                        if (stationaryMs > AUTO_STOP_THRESHOLD_MS) {
-                            trackingRepository.transmit(
-                                TrackingPacket(
-                                    busId = busId, driverId = driverId,
-                                    latitude = location.latitude, longitude = location.longitude,
-                                    speedKmph = 0f, headingDegree = 0f,
-                                    accuracyMeters = location.accuracy,
-                                    locationSource = "GNSS", satelliteCount = null,
-                                    timestampUnix = now, batteryPercentage = batteryPercentage,
-                                    networkType = networkType,
-                                    confidenceFlag = ConfidenceLevel.AUTO_STOPPED,
-                                )
-                            )
-                            stopTracking()
-                            return@launch
-                        }
-                    } else {
-                        stationaryStartTime = null
-                        autoStopWarningShown = false
-                        currentHeartbeatInterval = HEARTBEAT_INTERVAL_MS
-                    }
+                    serviceScope.launch { firebaseTrackingRepository.updateLocation(packet) }
+
+                    handleStationaryLogic(location, now, batteryPercentage, networkType, currentState)
                 }
 
                 if (now - lastLocationTimestamp > NO_LOCATION_UPDATE_THRESHOLD_MS) {
-                    sentSuccessfully = trackingRepository.transmit(
-                        TrackingPacket(
-                            busId = busId,
-                            driverId = driverId,
-                            latitude = 0.0,
-                            longitude = 0.0,
-                            speedKmph = 0f,
-                            headingDegree = 0f,
-                            accuracyMeters = 999f,
-                            locationSource = "GNSS",
-                            satelliteCount = null,
-                            timestampUnix = now,
-                            batteryPercentage = batteryPercentage,
-                            networkType = networkType,
-                            confidenceFlag = ConfidenceLevel.NO_LOCATION_UPDATE,
-                        ),
-                    )
+                    sendNoLocationPacket(now, batteryPercentage, networkType, currentState)
                 }
 
                 publishRuntimeStatus(now, batteryPercentage, networkType, sentSuccessfully)
                 delay(currentHeartbeatInterval)
             }
         }
+    }
+
+    private suspend fun handleStationaryLogic(
+        location: Location,
+        now: Long,
+        batteryPercentage: Int,
+        networkType: String,
+        currentState: TrackingState.Tracking
+    ) {
+        if (location.speed < 1.0f) {
+            if (stationaryStartTime == null) {
+                stationaryStartTime = now
+                _state.update { if (it is TrackingState.Tracking) it.copy(isStationary = true, autoStopWarningShown = false) else it }
+            }
+            
+            val stationaryMs = now - stationaryStartTime!!
+            
+            // Throttle heartbeat after 5 min stationary
+            if (stationaryMs > 5 * 60 * 1000L) {
+                currentHeartbeatInterval = STATIONARY_HEARTBEAT_INTERVAL_MS
+            }
+            
+            // Warn driver 5 min before auto-stop
+            if (stationaryMs > AUTO_STOP_THRESHOLD_MS - 5 * 60 * 1000L && !currentState.autoStopWarningShown) {
+                _state.update { if (it is TrackingState.Tracking) it.copy(autoStopWarningShown = true) else it }
+                updateNotification("Bus idle — auto-stopping in 5 minutes")
+            }
+            
+            // Auto-stop after 30 min stationary
+            if (stationaryMs > AUTO_STOP_THRESHOLD_MS) {
+                val stopPacket = createPacket(location, batteryPercentage, networkType, currentState).copy(
+                    confidenceFlag = ConfidenceLevel.AUTO_STOPPED,
+                    speedKmph = 0f
+                )
+                trackingRepository.transmit(stopPacket)
+                firebaseTrackingRepository.updateLocation(stopPacket)
+                stopTracking()
+            }
+        } else {
+            stationaryStartTime = null
+            currentHeartbeatInterval = HEARTBEAT_INTERVAL_MS
+            _state.update { if (it is TrackingState.Tracking) it.copy(isStationary = false, autoStopWarningShown = false) else it }
+        }
+    }
+
+    private suspend fun sendNoLocationPacket(
+        now: Long,
+        batteryPercentage: Int,
+        networkType: String,
+        currentState: TrackingState.Tracking
+    ) {
+        val noLocationPacket = TrackingPacket(
+            busId = currentState.busId,
+            driverId = currentState.driverId,
+            latitude = 0.0,
+            longitude = 0.0,
+            speedKmph = 0f,
+            headingDegree = 0f,
+            accuracyMeters = 999f,
+            locationSource = "GNSS",
+            satelliteCount = null,
+            timestampUnix = now,
+            batteryPercentage = batteryPercentage,
+            networkType = networkType,
+            confidenceFlag = ConfidenceLevel.NO_LOCATION_UPDATE,
+        )
+        trackingRepository.transmit(noLocationPacket)
+        firebaseTrackingRepository.updateLocation(noLocationPacket)
     }
 
     private suspend fun publishRuntimeStatus(
@@ -203,25 +235,26 @@ class BusTrackingForegroundService : Service() {
             .apply()
     }
 
-    private suspend fun emitOperationalAlerts(packet: TrackingPacket) {
-        if (packet.batteryPercentage <= LOW_BATTERY_ALERT_THRESHOLD && !lowBatteryAlertSent) {
-            lowBatteryAlertSent = true
-            trackingRepository.transmit(packet.copy(confidenceFlag = ConfidenceLevel.LOW_BATTERY))
-        } else if (packet.batteryPercentage > LOW_BATTERY_ALERT_THRESHOLD) {
-            lowBatteryAlertSent = false
-        }
-    }
-
     private fun createPacket(
         location: Location,
         batteryPercentage: Int,
         networkType: String,
+        currentState: TrackingState.Tracking
     ): TrackingPacket {
         val satelliteCount: Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) location.extras?.getInt("satellites") else null
-        val confidenceFlag = locationQualityEvaluator.confidenceFlag(location, satelliteCount)
+        var confidenceFlag = locationQualityEvaluator.confidenceFlag(location, satelliteCount)
+        
+        // Check for low battery alert
+        if (batteryPercentage <= LOW_BATTERY_ALERT_THRESHOLD && !currentState.lowBatteryAlertSent) {
+            confidenceFlag = ConfidenceLevel.LOW_BATTERY
+            _state.update { if (it is TrackingState.Tracking) it.copy(lowBatteryAlertSent = true) else it }
+        } else if (batteryPercentage > LOW_BATTERY_ALERT_THRESHOLD && currentState.lowBatteryAlertSent) {
+            _state.update { if (it is TrackingState.Tracking) it.copy(lowBatteryAlertSent = false) else it }
+        }
+
         return TrackingPacket(
-            busId = busId,
-            driverId = driverId,
+            busId = currentState.busId,
+            driverId = currentState.driverId,
             latitude = location.latitude,
             longitude = location.longitude,
             speedKmph = location.speed * 3.6f,
@@ -237,6 +270,7 @@ class BusTrackingForegroundService : Service() {
     }
 
     private fun stopTracking() {
+        _state.value = TrackingState.Stopping
         heartbeatJob?.cancel()
         fusedLocationProviderClient.removeLocationUpdates(locationCallback)
         wakeLock?.takeIf { it.isHeld }?.release()
@@ -246,6 +280,7 @@ class BusTrackingForegroundService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+        _state.value = TrackingState.Idle
         stopSelf()
     }
 

@@ -3,6 +3,7 @@ package com.example.bustrackingapp.feature_auth.di
 import com.example.bustrackingapp.feature_auth.data.remote.api.AuthApiService
 import com.example.bustrackingapp.feature_auth.data.repository.AuthRepositoryImpl
 import com.example.bustrackingapp.feature_auth.domain.repository.AuthRepository
+import com.google.firebase.auth.FirebaseAuth
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -26,7 +27,8 @@ object AuthModule {
     @Provides
     fun provideAuthRepository(
         authApiService: AuthApiService,
+        firebaseAuth: FirebaseAuth,
         dispatcher : CoroutineDispatcher
-    ) : AuthRepository = AuthRepositoryImpl( authApiService, dispatcher)
+    ) : AuthRepository = AuthRepositoryImpl( authApiService, firebaseAuth, dispatcher)
 
 }

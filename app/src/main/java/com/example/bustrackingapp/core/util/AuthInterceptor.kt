@@ -17,21 +17,23 @@ class AuthInterceptor @Inject constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         try{
             var request = chain.request()
-            val url = request.url().toString()
+            val url = request.url.toString()
 
             runBlocking {
 //                logger.info("Thread : ${Thread.currentThread().name}")
 //                delay(1000)
                 if(!url.contains("/auth/")){
                     val token = userPrefsRepository.getToken.first()
-                    request = request
-                        .newBuilder()
-                        .addHeader("Authorization", token)
-                        .build()
+                    if (token.isNotBlank()) {
+                        request = request
+                            .newBuilder()
+                            .addHeader("Authorization", "Bearer $token")
+                            .build()
+                    }
                 }
             }
 
-//            logger.info("request : ${request.url()}")
+//            logger.info("request : ${request.url}")
             return chain.proceed(request)
         }catch (e : Exception){
             throw e

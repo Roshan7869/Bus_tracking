@@ -14,7 +14,7 @@
             Adaptive launcher icon to show in the splash circle.
             Replace with @mipmap/ic_launcher once the custom icon is created.
         -->
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
 
         <!-- Minimum time the splash is visible (ms) — 0 = dismiss as soon as app is ready -->
         <item name="windowSplashScreenAnimationDuration">300</item>

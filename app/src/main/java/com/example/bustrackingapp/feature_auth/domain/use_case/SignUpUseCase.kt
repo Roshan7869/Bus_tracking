@@ -13,12 +13,14 @@ class SignUpUseCase @Inject constructor(
     private val authRepository: AuthRepository,
     private val userPrefsRepository: UserPrefsRepository
 ) : ApiHandler() {
+
     operator fun invoke(
         name: String,
         email: String,
         phone: String,
         password: String,
     ): Flow<Resource<AuthResponse>> = makeRequest(
+
         apiCall = {
             authRepository.signUpUser(
                 SignUpUserRequest(
@@ -29,12 +31,20 @@ class SignUpUseCase @Inject constructor(
                 )
             )
         },
-        onSuccess = {result ->
+
+        onSuccess = { result ->
+
             val token = result.token
-            val userType = result.user.userType
-            userPrefsRepository.updateUserType(userType)
-            userPrefsRepository.updateToken(token)
+            val user = result.user
+
+            if (token != null && user != null) {
+
+                userPrefsRepository.updateToken(token)
+                userPrefsRepository.updateUserType(user.userType)
+
+            } else {
+                throw IllegalStateException("Invalid AuthResponse: token or user is null")
+            }
         }
     )
-
 }
